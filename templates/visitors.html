@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+
+{% block title %}Visitors — {{ profile.name }}{% endblock %}
+
+{% block content %}
+<section style="padding: 120px 5vw 80px;">
+  <div class="section-inner visitors-page">
+    <div class="section-label reveal">Meeting Desk</div>
+    <h1 class="section-title reveal" style="margin-bottom: 16px;">Visitors</h1>
+    <p class="reveal" style="max-width: 760px; color: var(--muted); line-height: 1.7; margin-bottom: 32px;">
+      This page shows client and recruiter meeting requests collected by the AI assistant.
+      You’ll see the visitor’s name, purpose, and preferred timing in one place.
+    </p>
+
+    <div class="visitor-panel reveal">
+      {% if meetings %}
+      <div class="visitor-table-wrap">
+        <table class="visitor-table">
+          <thead>
+            <tr>
+              <th>Name</th>
+              <th>Type</th>
+              <th>Purpose</th>
+              <th>Timing</th>
+              <th>Contact</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for meeting in meetings %}
+            <tr>
+              <td>
+                <div class="visitor-name">{{ meeting.full_name }}</div>
+                {% if meeting.company %}
+                <div class="visitor-sub">{{ meeting.company }}</div>
+                {% endif %}
+              </td>
+              <td>
+                <span class="visitor-pill">{{ meeting.get_meeting_type_display }}</span>
+              </td>
+              <td>{{ meeting.purpose }}</td>
+              <td>
+                <div class="visitor-time">{{ meeting.preferred_time }}</div>
+                {% if meeting.timezone %}
+                <div class="visitor-sub">{{ meeting.timezone }}</div>
+                {% endif %}
+              </td>
+              <td>
+                {% if meeting.email %}<div>{{ meeting.email }}</div>{% endif %}
+                {% if meeting.phone %}<div class="visitor-sub">{{ meeting.phone }}</div>{% endif %}
+              </td>
+              <td>
+                <span class="visitor-status status-{{ meeting.status }}">{{ meeting.get_status_display }}</span>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <div class="visitor-empty">
+        <h3>No visitors yet</h3>
+        <p>Once someone asks the assistant to schedule a meeting or interview, the request will appear here and n8n will be notified.</p>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+</section>
+{% endblock %}

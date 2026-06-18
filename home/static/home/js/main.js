@@ -107,6 +107,103 @@ const avatarStatus = document.getElementById('avatarStatus');
 
 let chatSessionId = null;
 
+const VISITOR_ROLE_KEY = 'VISITOR_ROLE';
+let visitorRole = localStorage.getItem(VISITOR_ROLE_KEY) || '';
+
+function normalizeRole(role) {
+  const value = (role || '').trim().toLowerCase();
+  return value === 'client' || value === 'recruiter' || value === 'visitor' ? value : '';
+}
+
+function syncRoleUi() {
+  if (!visitorRole) {
+    if (chatInput) { chatInput.disabled = true; chatInput.placeholder = "Please select an option above..."; }
+    if (chatSend) chatSend.disabled = true;
+    if (chatFsInput) { chatFsInput.disabled = true; chatFsInput.placeholder = "Please select an option above..."; }
+    if (chatFsSend) chatFsSend.disabled = true;
+    return;
+  }
+  
+  if (chatInput) { chatInput.disabled = false; chatInput.placeholder = "Ask me anything about Sahil..."; }
+  if (chatSend) chatSend.disabled = false;
+  if (chatFsInput) { chatFsInput.disabled = false; chatFsInput.placeholder = "Ask me anything about Sahil..."; }
+  if (chatFsSend) chatFsSend.disabled = false;
+  
+  const chipContainers = document.querySelectorAll('.role-gate-options');
+  chipContainers.forEach(c => c.style.display = 'none');
+}
+
+function showRoleConfirmation(role) {
+  let message = "Thanks. I will keep the conversation tailored for a general visitor.";
+  if (role === "client") message = "Thanks. I will keep the conversation tailored for a client.";
+  if (role === "recruiter") message = "Thanks. I will keep the conversation tailored for a recruiter.";
+
+  [chatBody, chatFsBody].forEach(bodyEl => {
+    if (!bodyEl) return;
+    const msgEl = document.createElement('div');
+    msgEl.className = 'chat-msg bot role-confirmation';
+    msgEl.textContent = message;
+    bodyEl.appendChild(msgEl);
+    bodyEl.scrollTop = bodyEl.scrollHeight;
+  });
+  syncRoleUi();
+}
+
+function insertRolePrompt(bodyEl, text) {
+  if (!bodyEl || bodyEl.querySelector('.role-gate')) return;
+
+  const promptText = text || "Hello! I am Sahil's AI assistant. To ensure I provide the most relevant information, could you tell me if you are connecting as a Recruiter, a Client/Service Inquiry, or just exploring?";
+
+  const prompt = document.createElement('div');
+  prompt.className = 'role-gate';
+  prompt.innerHTML = `
+    <div class="chat-msg bot">
+      <i class="fa-solid fa-hand-wave" style="color:var(--cyan);margin-right:6px;"></i>
+      ${promptText}
+    </div>
+    <div class="chat-suggestions role-gate-options" style="flex-wrap: wrap; margin-top: 10px;">
+      <button class="suggestion-chip role-chip" data-role="client"><i class="fa-solid fa-briefcase"></i> Client</button>
+      <button class="suggestion-chip role-chip" data-role="recruiter"><i class="fa-solid fa-user-tie"></i> Recruiter</button>
+      <button class="suggestion-chip role-chip" data-role="visitor"><i class="fa-solid fa-compass"></i> Just Exploring</button>
+    </div>
+  `;
+  bodyEl.insertBefore(prompt, bodyEl.firstChild);
+}
+
+function ensureRoleGate(dynamicText) {
+  if (visitorRole) {
+    syncRoleUi();
+    return;
+  }
+  const introText = dynamicText || "Hello! I am Sahil's AI assistant. To ensure I provide the most relevant information, could you tell me if you are connecting as a Recruiter, a Client/Service Inquiry, or just exploring?";
+  const introTargets = [chatBody, chatFsBody];
+  introTargets.forEach(bodyEl => {
+    if (!bodyEl) return;
+    const firstBot = bodyEl.querySelector('.chat-msg.bot');
+    if (firstBot && !firstBot.classList.contains('role-confirmation') && !firstBot.closest('.role-gate')) {
+      firstBot.remove();
+    }
+  });
+  insertRolePrompt(chatBody, introText);
+  insertRolePrompt(chatFsBody, introText);
+  syncRoleUi();
+}
+
+document.addEventListener('click', (e) => {
+  const chip = e.target.closest('.role-chip');
+  if (chip) {
+    const rawRole = chip.dataset.role;
+    const role = normalizeRole(rawRole);
+    if (role) {
+      visitorRole = role;
+      localStorage.setItem(VISITOR_ROLE_KEY, role);
+      showRoleConfirmation(role);
+      syncRoleUi();
+    }
+  }
+});
+
+
 if (chatBtn && chatWindow) {
   // Toggle mini chat window
   chatBtn.addEventListener('click', (e) => {
@@ -257,11 +354,23 @@ if (chatBtn && chatWindow) {
       const response = await fetch('/api/web-chat/', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: text, session_id: chatSessionId })
+        body: JSON.stringify({ message: text, session_id: chatSessionId, visitor_role: visitorRole })
       });
 
       const data = await response.json();
       if (data.session_id) chatSessionId = data.session_id;
+
+      if (data.needs_role) {
+        visitorRole = '';
+        localStorage.removeItem(VISITOR_ROLE_KEY);
+        ensureRoleGate(data.response);
+        typing1.remove();
+        typing2.remove();
+        if (avatarRing) avatarRing.classList.remove('thinking');
+        if (avatarStatus) { avatarStatus.classList.remove('thinking-status'); avatarStatus.textContent = 'Online'; }
+        syncRoleUi();
+        return;
+      }
 
       // Remove typing indicators
       typing1.remove();
@@ -315,13 +424,11 @@ if (chatBtn && chatWindow) {
       if (avatarStatus) { avatarStatus.classList.remove('thinking-status'); avatarStatus.textContent = 'Online'; }
     }
 
-    // Re-enable inputs
-    if (chatInput) chatInput.disabled = false;
-    if (chatSend) chatSend.disabled = false;
-    if (chatFsInput) chatFsInput.disabled = false;
-    if (chatFsSend) chatFsSend.disabled = false;
-
-    if (inputEl) inputEl.focus();
+    // Re-enable inputs if a role is selected
+    syncRoleUi();
+    if (visitorRole && inputEl) {
+        inputEl.focus();
+    }
   }
 
   if (chatSend && chatInput) {
@@ -338,4 +445,8 @@ if (chatBtn && chatWindow) {
     });
   }
 }
+
+// Ensure the chat inputs and role gate are correctly initialized on load
+ensureRoleGate();
+
 

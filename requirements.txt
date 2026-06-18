@@ -3,4 +3,4 @@ python-decouple
 psycopg2-binary
 langchain
 langchain-google-genai
-twilio
+Pillow

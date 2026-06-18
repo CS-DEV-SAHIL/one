@@ -334,3 +334,44 @@ class WhatsAppChat(models.Model):
 
     def __str__(self):
         return f"Chat with {self.phone_number}"
+
+
+class VisitorMeeting(models.Model):
+    """Meeting or interview requests collected from portfolio visitors."""
+
+    MEETING_TYPES = [
+        ("meeting", "Meeting"),
+        ("interview", "Interview"),
+        ("client", "Client Call"),
+        ("recruiter", "Recruiter Call"),
+        ("other", "Other"),
+    ]
+
+    STATUS_CHOICES = [
+        ("new", "New"),
+        ("notified", "Notified"),
+        ("confirmed", "Confirmed"),
+        ("closed", "Closed"),
+    ]
+
+    full_name = models.CharField(max_length=120)
+    email = models.EmailField(blank=True)
+    phone = models.CharField(max_length=30, blank=True)
+    company = models.CharField(max_length=150, blank=True)
+    purpose = models.CharField(max_length=255)
+    meeting_type = models.CharField(max_length=20, choices=MEETING_TYPES, default="meeting")
+    preferred_time = models.CharField(max_length=120)
+    timezone = models.CharField(max_length=80, blank=True)
+    notes = models.TextField(blank=True)
+    source = models.CharField(max_length=20, default="web", help_text="web or other source")
+    session_id = models.CharField(max_length=100, blank=True, db_index=True)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="new")
+    n8n_response = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{self.full_name} — {self.purpose}"

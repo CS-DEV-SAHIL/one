@@ -7,6 +7,7 @@ from .models import (
     Education, EducationScore,
     ContactItem,
     Blog, BlogTag,
+    VisitorMeeting,
 )
 
 
@@ -17,7 +18,7 @@ class ProfileAdmin(admin.ModelAdmin):
     list_display = ("name", "email", "location")
     fieldsets = (
         ("Basic Info", {
-            "fields": ("name", "logo_text", "logo_image", "location", "eyebrow_text", "email", "phone", "resume_url"),
+            "fields": ("name", "logo_text", "logo_image", "location", "eyebrow_text", "email", "phone", "resume_url", "resume_file"),
         }),
         ("Hero Section", {
             "fields": ("hero_description",),
@@ -162,6 +163,25 @@ class ContactItemAdmin(admin.ModelAdmin):
     list_display = ("label", "url", "full_width", "order")
     list_editable = ("full_width", "order")
     ordering = ("order",)
+
+
+# â”€â”€â”€ VISITORS / MEETINGS â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+@admin.register(VisitorMeeting)
+class VisitorMeetingAdmin(admin.ModelAdmin):
+    list_display = ("full_name", "purpose", "meeting_type", "preferred_time", "status", "created_at")
+    list_filter = ("meeting_type", "status", "source", "created_at")
+    search_fields = ("full_name", "email", "phone", "company", "purpose", "preferred_time")
+    ordering = ("-created_at",)
+    fieldsets = (
+        (None, {
+            "fields": ("full_name", "email", "phone", "company", "purpose", "meeting_type", "preferred_time", "timezone", "notes"),
+        }),
+        ("System", {
+            "fields": ("source", "session_id", "status", "n8n_response"),
+            "classes": ("collapse",),
+        }),
+    )
 
 
 # ─── BLOG ─────────────────────────────────────────────────────────────────────

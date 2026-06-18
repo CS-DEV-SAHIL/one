@@ -32,6 +32,7 @@
     <li><a href="{% url 'index' %}#projects">Projects</a></li>
     <li><a href="{% url 'blog_list' %}">Blog</a></li>
     <li><a href="{% url 'index' %}#education">Education</a></li>
+    <li><a href="{% url 'visitors_list' %}">Visitors</a></li>
     <li><a href="{% url 'index' %}#contact">Contact</a></li>
   </ul>
   <div class="nav-actions">
@@ -52,6 +53,7 @@
   <a href="{% url 'index' %}#projects" class="mm-link">Projects</a>
   <a href="{% url 'blog_list' %}" class="mm-link">Blog</a>
   <a href="{% url 'index' %}#education" class="mm-link">Education</a>
+  <a href="{% url 'visitors_list' %}" class="mm-link">Visitors</a>
   <a href="{% url 'index' %}#contact" class="mm-link">Contact</a>
   <a href="#" class="mm-link open-chat" style="color:var(--cyan);"><i class="fa-solid fa-wand-magic-sparkles"></i> Ask AI</a>
 </div>
@@ -86,7 +88,8 @@
     <div class="chat-msg bot">
       <i class="fa-solid fa-hand-wave" style="color:var(--cyan);margin-right:6px;"></i>
       Hi! I'm <strong>{{ profile.name }}'s AI assistant</strong>.<br><br>
-      I can answer anything about Sahil — his experience, skills, projects, or how to get in touch. Try one of the questions below:
+      {{ profile.ai_agent_intro }}<br><br>
+      If you want to set up a meeting, I'll guide you step by step.
     </div>
     <div class="chat-suggestions" id="chatSuggestions">
       <button class="suggestion-chip" data-q="Can I see Sahil's resume?"><i class="fa-solid fa-file-lines"></i> Resume</button>
@@ -95,6 +98,7 @@
       <button class="suggestion-chip" data-q="What AI tools does Sahil work with?"><i class="fa-solid fa-brain"></i> AI Expertise</button>
       <button class="suggestion-chip" data-q="How can I hire or contact Sahil?"><i class="fa-solid fa-envelope"></i> Hire / Contact</button>
       <button class="suggestion-chip" data-q="What projects has Sahil built?"><i class="fa-solid fa-rocket"></i> Projects</button>
+      <button class="suggestion-chip" data-q="I want to schedule a meeting with Sahil."><i class="fa-solid fa-calendar-check"></i> Schedule Meeting</button>
     </div>
   </div>
   <div class="chat-input-area">
@@ -116,13 +120,9 @@
       <div class="holo-container">
         <!-- 3D Avatar -->
         <div class="avatar-3d-wrapper" id="avatarRing">
-          <div class="holo-base"></div>
           <div class="avatar-core-3d">
-            <i class="fa-solid fa-robot" id="avatarIcon"></i>
+            <img src="{% static 'home/img/husky-avatar.png' %}" alt="Husky avatar" class="avatar-husky" id="avatarIcon">
           </div>
-          <div class="orbit orbit-1"></div>
-          <div class="orbit orbit-2"></div>
-          <div class="orbit orbit-3"></div>
         </div>
         
         <div class="avatar-info">

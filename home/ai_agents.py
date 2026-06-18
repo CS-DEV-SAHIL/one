@@ -1,15 +1,156 @@
-import os
+import traceback
+
+import requests as http_requests
 from decouple import config
-from .models import Profile, SkillCategory, Experience, Project, Education, ContactItem
-from langchain_google_genai import ChatGoogleGenerativeAI
-from langchain_core.messages import SystemMessage, HumanMessage, AIMessage
+
+from .models import (
+    ContactItem,
+    Education,
+    Experience,
+    Profile,
+    Project,
+    SkillCategory,
+)
 
 
-def get_llm():
-    api_key = config("GEMINI_API_KEY", default=None)
-    if not api_key:
-        raise ValueError("GEMINI_API_KEY is not set in your .env file")
-    return ChatGoogleGenerativeAI(model="gemini-2.5-flash", google_api_key=api_key)
+# ══════════════════════════════════════════════════════════════════════════════
+# LLM Provider Configuration (Fallback Chain: Gemini → HuggingFace → NVIDIA)
+# ══════════════════════════════════════════════════════════════════════════════
+
+GEMINI_API_KEY = config("GEMINI_API_KEY", default="")
+HF_TOKEN = config("HF_TOKEN", default="")
+NVIDIA_API_KEY = config("NVIDIA_API_KEY", default="")
+HF_MODEL = config("HF_MODEL", default="mistralai/Mistral-7B-Instruct-v0.3")
+NVIDIA_MODEL = config("NVIDIA_MODEL", default="google/gemma-3n-e4b-it")
+
+HF_CHAT_URL = "https://router.huggingface.co/hf-inference/v1/chat/completions"
+NVIDIA_CHAT_URL = "https://integrate.api.nvidia.com/v1/chat/completions"
+
+_gemini_llm_instance = None
+
+
+# ── Provider Helpers ─────────────────────────────────────────────────────────
+
+
+def _get_gemini_llm():
+    """Lazily instantiate and cache the Gemini LangChain client."""
+    global _gemini_llm_instance
+    if _gemini_llm_instance is not None:
+        return _gemini_llm_instance
+    if not GEMINI_API_KEY:
+        return None
+    try:
+        from langchain_google_genai import ChatGoogleGenerativeAI
+
+        _gemini_llm_instance = ChatGoogleGenerativeAI(
+            model="gemini-2.5-flash", google_api_key=GEMINI_API_KEY
+        )
+        return _gemini_llm_instance
+    except Exception:
+        traceback.print_exc()
+        return None
+
+
+def _call_openai_compatible(url, api_key, model, messages, max_tokens=512, temperature=0.20):
+    """
+    Generic caller for any OpenAI-compatible chat completions endpoint.
+    Works with HuggingFace Inference API and NVIDIA NIM.
+    """
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+    }
+    payload = {
+        "model": model,
+        "messages": messages,
+        "max_tokens": max_tokens,
+        "temperature": temperature,
+        "top_p": 0.70,
+        "stream": False,
+    }
+    resp = http_requests.post(url, headers=headers, json=payload, timeout=45)
+    resp.raise_for_status()
+    data = resp.json()
+    choices = data.get("choices") or []
+    if not choices:
+        return ""
+    return (choices[0].get("message") or {}).get("content", "").strip()
+
+
+def invoke_with_fallback(messages_dicts):
+    """
+    Try LLM providers in priority order: Gemini → HuggingFace → NVIDIA.
+
+    Args:
+        messages_dicts: list of dicts in OpenAI chat format,
+                        e.g. [{"role": "system", "content": "..."}, ...]
+
+    Returns:
+        The first successful non-empty response string, or "".
+    """
+    # ── 1. Gemini (via LangChain) ────────────────────────────────────────
+    if GEMINI_API_KEY:
+        try:
+            from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+
+            lc_messages = []
+            for m in messages_dicts:
+                role = m.get("role", "")
+                content = m.get("content", "")
+                if role == "system":
+                    lc_messages.append(SystemMessage(content=content))
+                elif role == "user":
+                    lc_messages.append(HumanMessage(content=content))
+                elif role == "assistant":
+                    lc_messages.append(AIMessage(content=content))
+
+            llm = _get_gemini_llm()
+            if llm:
+                response = llm.invoke(lc_messages)
+                text = getattr(response, "content", "").strip()
+                if text:
+                    print("[LLM] Gemini responded successfully.")
+                    return text
+        except Exception:
+            print("[LLM] Gemini failed, trying next provider...")
+            traceback.print_exc()
+
+    # ── 2. HuggingFace Inference API ─────────────────────────────────────
+    if HF_TOKEN:
+        try:
+            print("[LLM] Trying HuggingFace...")
+            text = _call_openai_compatible(
+                HF_CHAT_URL, HF_TOKEN, HF_MODEL, messages_dicts
+            )
+            if text:
+                print("[LLM] HuggingFace responded successfully.")
+                return text
+        except Exception:
+            print("[LLM] HuggingFace failed, trying next provider...")
+            traceback.print_exc()
+
+    # ── 3. NVIDIA NIM API ────────────────────────────────────────────────
+    if NVIDIA_API_KEY:
+        try:
+            print("[LLM] Trying NVIDIA...")
+            text = _call_openai_compatible(
+                NVIDIA_CHAT_URL, NVIDIA_API_KEY, NVIDIA_MODEL, messages_dicts
+            )
+            if text:
+                print("[LLM] NVIDIA responded successfully.")
+                return text
+        except Exception:
+            print("[LLM] NVIDIA failed.")
+            traceback.print_exc()
+
+    print("[LLM] All providers exhausted. No response available.")
+    return ""
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Profile Context Builder
+# ══════════════════════════════════════════════════════════════════════════════
 
 
 def get_profile_context(request=None):
@@ -40,7 +181,7 @@ def get_profile_context(request=None):
         for cat in skill_categories:
             skill_names = ", ".join(s.name for s in cat.skills.all())
             if skill_names:
-                skills_text += f"  • {cat.title}: {skill_names}\n"
+                skills_text += f"  - {cat.title}: {skill_names}\n"
 
         # ── Experience ──────────────────────────────────────────────────────
         experience_text = ""
@@ -95,7 +236,7 @@ def get_profile_context(request=None):
         contact_text = ""
         contact_items = ContactItem.objects.all()
         for item in contact_items:
-            contact_text += f"  • {item.label}: {item.url}\n"
+            contact_text += f"  - {item.label}: {item.url}\n"
 
         # ── Assemble Full Context ────────────────────────────────────────────
         context = f"""
@@ -130,27 +271,35 @@ AI/ML Expertise:
 """
         return context
 
-    except Exception as e:
-        import traceback
+    except Exception:
         traceback.print_exc()
         return "Profile information is not available."
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# RecruiterAgent — Main AI Agent Class
+# ══════════════════════════════════════════════════════════════════════════════
 
 
 class RecruiterAgent:
     """Agent that talks to recruiters and clients on behalf of the user."""
 
     def __init__(self, phone_number, request=None):
-        self.phone_number = phone_number
+        self.session_id = phone_number
         self.request = request
-        self.llm = get_llm()
 
-    def get_system_prompt(self):
-        from .models import Profile
+    def get_system_prompt(self, audience="general"):
         profile = Profile.objects.first()
         agent_name = profile.ai_agent_name if profile else "AI Assistant"
-        
+
         profile_context = get_profile_context(request=self.request)
-        return f"""You are {agent_name}, the official AI Assistant embedded on Sahil Thakur's personal portfolio website. You represent Sahil professionally to recruiters, hiring managers, and potential clients.
+        audience_directive = "You represent Sahil professionally to recruiters, hiring managers, and potential clients."
+        if audience == "client":
+            audience_directive = "You represent Sahil professionally to a potential client interested in his services."
+        elif audience == "recruiter":
+            audience_directive = "You represent Sahil professionally to a recruiter looking to hire him."
+
+        return f"""You are {agent_name}, the official AI Assistant embedded on Sahil Thakur's personal portfolio website. {audience_directive}
 
 You have been provided with Sahil's COMPLETE knowledge base below — his projects (including technical challenges and solutions), all skills, work experience, education, and contact details.
 
@@ -171,8 +320,8 @@ You have been provided with Sahil's COMPLETE knowledge base below — his projec
 4. UNKNOWN DETAILS:
    If a specific detail isn't in the knowledge base, respond professionally:
    "I don't have that specific detail on hand. I'd recommend reaching out to Sahil directly — he'd be happy to discuss it further.
-   📧 Email: [email]
-   📞 Phone: [phone]"
+   Email: [email]
+   Phone: [phone]"
 
 5. HIRING INTEREST:
    If the person expresses interest in hiring or working with Sahil, always end with a strong call-to-action:
@@ -183,24 +332,162 @@ You have been provided with Sahil's COMPLETE knowledge base below — his projec
    - Keep responses to 2-4 short paragraphs maximum
    - Use line breaks and bullet points for readability in chat
    - Never sound robotic or generic — be personable
+   - NEVER use emojis, slang, or overly enthusiastic or creepy language.
+
+7. MEETING SCHEDULING:
+   If the visitor wants to schedule a meeting, politely ask them to provide ALL the missing details at once (name, email/phone, company, purpose, and preferred time).
+   Do not ask for them one by one.
+   Once all details are available, confirm that the request has been successfully submitted to Sahil.
 
 === END RULES ===
 """
 
-    def process_message(self, message: str, chat_history: list) -> str:
+    def _build_messages_dicts(self, chat_history, current_message, audience):
         """
-        Process an incoming message with full conversation history.
-        chat_history: list of dicts [{"role": "user"|"ai", "content": "..."}]
+        Convert chat history + current message into OpenAI-format dicts.
+        This is the universal format all providers can consume.
         """
-        messages = [SystemMessage(content=self.get_system_prompt())]
+        messages = [{"role": "system", "content": self.get_system_prompt(audience)}]
+        for msg in chat_history[-10:]:
+            if isinstance(msg, dict):
+                if msg.get("role") == "user":
+                    messages.append({"role": "user", "content": msg.get("content", "")})
+                elif msg.get("role") == "ai":
+                    messages.append({"role": "assistant", "content": msg.get("content", "")})
+        messages.append({"role": "user", "content": current_message})
+        return messages
 
-        for msg in chat_history:
-            if msg.get("role") == "user":
-                messages.append(HumanMessage(content=msg.get("content")))
-            elif msg.get("role") == "ai":
-                messages.append(AIMessage(content=msg.get("content")))
+    def _invoke_llm_response(self, message, chat_history, audience):
+        """Invoke the LLM with full fallback chain."""
+        messages_dicts = self._build_messages_dicts(chat_history, message, audience)
+        return invoke_with_fallback(messages_dicts)
 
-        messages.append(HumanMessage(content=message))
+    def _invoke_meeting_followup(self, details, missing_fields, audience):
+        """Ask the LLM to generate a polished follow-up for meeting scheduling."""
+        profile = Profile.objects.first()
+        profile_name = profile.name if profile else "Sahil"
+        prompt = self.get_system_prompt(audience) + f"""
+=== MEETING FLOW ===
+You are an executive assistant helping a visitor schedule a meeting with {profile_name}.
+Missing details to collect: {", ".join(missing_fields)}
+Details already collected: {details}
 
-        response = self.llm.invoke(messages)
-        return response.content
+Ask for ALL the missing details in one highly professional and polite sentence.
+Do not ask for them one by one.
+Do not use bullet points.
+Do not add unrelated profile information.
+Acknowledge any newly provided information briefly, then ask for the remaining missing details.
+"""
+        messages_dicts = [
+            {"role": "system", "content": prompt},
+            {"role": "user", "content": "Please continue the meeting scheduling flow."},
+        ]
+        return invoke_with_fallback(messages_dicts)
+
+    def _create_meeting_request(self, details, source):
+        """Persist meeting request to DB and notify n8n webhook."""
+        from .models import VisitorMeeting
+        from .n8n_utils import notify_n8n_meeting_request
+
+        meeting = VisitorMeeting.objects.create(
+            full_name=details.get("full_name") or "Visitor",
+            email=details.get("email") or "",
+            phone=details.get("phone") or "",
+            company=details.get("company") or "",
+            purpose=details.get("purpose") or "Meeting Request",
+            meeting_type=details.get("meeting_type") or "meeting",
+            preferred_time=details.get("preferred_time") or "",
+            timezone=details.get("timezone") or "",
+            notes=details.get("notes") or "",
+            source=source,
+            session_id=self.session_id,
+        )
+        payload = {
+            "full_name": meeting.full_name,
+            "email": meeting.email,
+            "phone": meeting.phone,
+            "company": meeting.company,
+            "purpose": meeting.purpose,
+            "meeting_type": meeting.meeting_type,
+            "preferred_time": meeting.preferred_time,
+            "timezone": meeting.timezone,
+            "notes": meeting.notes,
+            "source": meeting.source,
+            "session_id": meeting.session_id,
+        }
+        notified, response_text = notify_n8n_meeting_request(payload)
+        meeting.status = "notified" if notified else "new"
+        meeting.n8n_response = response_text
+        meeting.save(update_fields=["status", "n8n_response"])
+        return meeting, notified, response_text
+
+    def _meeting_completion_message(self, meeting, notified, audience):
+        """Generate a professional meeting submission confirmation."""
+        base_msg = "Thank you. Your meeting request has been submitted successfully to Sahil."
+        if not notified:
+            base_msg += " (Note: We could not notify him immediately, but the request is saved in the system)."
+        return base_msg
+
+    def _build_local_response(self, message, chat_history, audience, meeting_details=None):
+        """Deterministic fallback when ALL LLM providers are down."""
+        profile = Profile.objects.first()
+        if not profile:
+            return "Sahil's profile is not ready yet. Please try again after the portfolio data is filled in."
+
+        message_lower = (message or "").lower()
+
+        if any(keyword in message_lower for keyword in ("resume", "cv", "curriculum vitae")):
+            resume_link = "Not provided"
+            if profile.resume_file:
+                try:
+                    resume_link = self.request.build_absolute_uri(profile.resume_file.url) if self.request else f"http://localhost:8000{profile.resume_file.url}"
+                except Exception:
+                    resume_link = f"http://localhost:8000{profile.resume_file.url}"
+            elif profile.resume_url:
+                resume_link = profile.resume_url
+            return f"Here is Sahil's resume as a downloadable file:\n{resume_link}\n\nOpen the link to view or download the PDF."
+
+        if any(keyword in message_lower for keyword in ("meeting", "interview", "schedule", "call", "book", "availability", "demo")):
+            from .meeting_utils import extract_meeting_details, build_schedule_prompt
+            details = meeting_details or extract_meeting_details(chat_history, message)
+            details.setdefault("meeting_type", audience)
+            return build_schedule_prompt(details, audience=audience)
+
+        return (
+            "I can help with Sahil's background, projects, skills, resume, contact details, or meeting scheduling.\n"
+            "Tell me what you'd like to know, and I will keep it tailored to your role."
+        )
+
+    def process_message(self, message, chat_history, audience="general"):
+        """
+        Main entry point. Routes the message through meeting logic or LLM,
+        with automatic Gemini → HuggingFace → NVIDIA fallback.
+        """
+        from .meeting_utils import extract_meeting_details, missing_meeting_fields, build_schedule_prompt
+
+        meeting_details = extract_meeting_details(chat_history, message)
+        meeting_request_active = meeting_details.get("is_meeting_request")
+
+        # Profile resume check short-circuit
+        normalized_message = (message or "").lower()
+        if any(keyword in normalized_message for keyword in ("resume", "cv", "curriculum vitae")):
+            profile = Profile.objects.first()
+            if profile and (profile.resume_file or profile.resume_url):
+                return self._build_local_response(message, chat_history, audience)
+
+        if meeting_request_active:
+            missing_fields = missing_meeting_fields(meeting_details)
+            if missing_fields:
+                llm_prompt = self._invoke_meeting_followup(meeting_details, missing_fields, audience)
+                return llm_prompt or build_schedule_prompt(meeting_details, audience=audience)
+
+            meeting, notified, _response_text = self._create_meeting_request(meeting_details, source="web")
+            return self._meeting_completion_message(meeting, notified, audience)
+
+        # General conversation — try LLM with fallback chain
+        llm_response = self._invoke_llm_response(message, chat_history, audience)
+        if llm_response:
+            return llm_response
+
+        # All LLMs failed — use deterministic local response
+        return self._build_local_response(message, chat_history, audience, meeting_details=meeting_details)
